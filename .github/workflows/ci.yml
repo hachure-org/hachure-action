@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    name: Action emits a valid, derivable bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the action on a passing command
+        id: pass
+        uses: ./
+        with:
+          run: node --version
+          field-or-behavior: node-runtime-available
+
+      - name: Use the action on a failing command (bundle still emitted)
+        uses: ./
+        with:
+          run: 'exit 3'
+          field-or-behavior: intentional-failure
+          output: failing-bundle.json
+          fail-on-error: false
+
+      - name: Assert both bundles derive and record honest values
+        run: |
+          node -e '
+            const a = require("./trust-bundle.json");
+            const b = require("./failing-bundle.json");
+            if (a.claims[0].value !== true) throw new Error("passing run must record value true");
+            if (b.claims[0].value !== false) throw new Error("failing run must record value false");
+            console.log("honest values confirmed");
+          '
+          npx --yes hachure derive trust-bundle.json
+          npx --yes hachure derive failing-bundle.json

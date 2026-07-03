@@ -1,0 +1,81 @@
+name: 'Hachure Trust Bundle'
+description: >-
+  Run any command and emit the outcome as a Hachure TrustBundle — a portable,
+  recomputable trust record (claims + evidence + policy + verification events)
+  instead of a green checkmark that evaporates when the run page is closed.
+branding:
+  icon: 'check-circle'
+  color: 'gray-dark'
+
+inputs:
+  run:
+    description: 'The command to run (e.g. "npm test"). Its exit code and output become the evidence.'
+    required: true
+  subject-type:
+    description: 'What kind of thing the claim is about.'
+    required: false
+    default: 'git-repository'
+  subject-id:
+    description: 'The subject identifier. Defaults to the repository at the current commit.'
+    required: false
+    default: ''
+  field-or-behavior:
+    description: 'What is being asserted about the subject.'
+    required: false
+    default: 'test-suite-passes'
+  producer-id:
+    description: 'Stable producer identifier (merge.md §2). Defaults to the repository name.'
+    required: false
+    default: ''
+  output:
+    description: 'Path to write the TrustBundle JSON.'
+    required: false
+    default: 'trust-bundle.json'
+  fail-on-error:
+    description: 'Fail the step when the command fails. The bundle is emitted either way — a claim that the suite fails is still a verified claim.'
+    required: false
+    default: 'true'
+
+outputs:
+  bundle-path:
+    description: 'Path of the emitted TrustBundle.'
+    value: ${{ inputs.output }}
+  command-exit-code:
+    description: 'Exit code of the command that ran.'
+    value: ${{ steps.run.outputs.exit_code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run command
+      id: run
+      shell: bash
+      run: |
+        set +e
+        bash -c "${{ inputs.run }}" 2>&1 | tee "$RUNNER_TEMP/hachure-run.log"
+        code=${PIPESTATUS[0]}
+        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+
+    - name: Emit TrustBundle
+      shell: bash
+      env:
+        HACHURE_RUN: ${{ inputs.run }}
+        HACHURE_EXIT_CODE: ${{ steps.run.outputs.exit_code }}
+        HACHURE_LOG: ${{ runner.temp }}/hachure-run.log
+        HACHURE_SUBJECT_TYPE: ${{ inputs.subject-type }}
+        HACHURE_SUBJECT_ID: ${{ inputs.subject-id }}
+        HACHURE_FIELD: ${{ inputs.field-or-behavior }}
+        HACHURE_PRODUCER_ID: ${{ inputs.producer-id }}
+        HACHURE_OUTPUT: ${{ inputs.output }}
+      run: node "$GITHUB_ACTION_PATH/emit.mjs"
+
+    - name: Smoke-check the bundle derives
+      shell: bash
+      run: npx --yes hachure derive "${{ inputs.output }}" > /dev/null && echo "bundle derives cleanly"
+
+    - name: Enforce command result
+      if: ${{ inputs.fail-on-error == 'true' && steps.run.outputs.exit_code != '0' }}
+      shell: bash
+      run: |
+        echo "command failed (exit ${{ steps.run.outputs.exit_code }}); bundle emitted at ${{ inputs.output }}"
+        exit 1
